@@ -1,0 +1,110 @@
+exports.handler = async function (event) {
+  if (event.httpMethod === "OPTIONS") {
+    return {
+      statusCode: 200,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+      },
+      body: "",
+    };
+  }
+
+  if (event.httpMethod !== "POST") {
+    return { statusCode: 405, body: "Method Not Allowed" };
+  }
+
+  const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+
+  if (!ANTHROPIC_API_KEY) {
+    return {
+      statusCode: 500,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify({ error: "API key not configured." }),
+    };
+  }
+
+  let body;
+  try {
+    body = JSON.parse(event.body);
+  } catch {
+    return {
+      statusCode: 400,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify({ error: "Invalid request body." }),
+    };
+  }
+
+  const { answers } = body;
+
+  if (!answers) {
+    return {
+      statusCode: 400,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify({ error: "No answers provided." }),
+    };
+  }
+
+  const prompt = `You are building a deeply personal, customized Mind-Body-Soul alignment blueprint for a woman based on her honest answers to 8 intake questions. She is on a journey to trust herself, release external validation, and build an unshakeable innermost bond with her mind, body and soul.
+
+Here are her answers:
+${answers}
+
+Respond ONLY with raw valid JSON — no markdown, no backticks, no explanation. Use exactly this structure:
+{"blueprintName":"poetic 3-5 word title specific to her journey","essence":"2-3 sentences mirroring back what you heard. Speak to her directly using you. Her starting point, what she carries, the shift available.","mind":{"title":"her mind practice title 4-6 words","subtitle":"what this addresses for her","content":"3-4 specific concrete mind practices based on her exact answers. Reference her words. Warm, direct, real."},"body":{"title":"her body practice title 4-6 words","subtitle":"what this addresses for her","content":"3-4 specific body practices based on what she shared. Gentle, practical, honoring where she is."},"soul":{"title":"her soul practice title 4-6 words","subtitle":"what this addresses for her","content":"3-4 specific soul practices touching what she carries and what she wants when no one watches. Honest and tender."},"dailyRitual":{"title":"her daily ritual name","subtitle":"paced to her readiness","content":"Morning midday and evening anchor moments. Short, real, completely hers."},"anchorTruth":"One sentence for her hardest days. Specific to her. Poetic but plain-spoken."}`;
+
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 1800,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      return {
+        statusCode: response.status,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ error: errText }),
+      };
+    }
+
+    const data = await response.json();
+    const raw = data.content.map((b) => b.text || "").join("");
+    const match = raw.match(/\{[\s\S]*\}/);
+
+    if (!match) {
+      return {
+        statusCode: 500,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ error: "Could not parse blueprint from response." }),
+      };
+    }
+
+    const blueprint = JSON.parse(match[0]);
+
+    return {
+      statusCode: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+      },
+      body: JSON.stringify(blueprint),
+    };
+  } catch (err) {
+    return {
+      statusCode: 500,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify({ error: err.message }),
+    };
+  }
+};
